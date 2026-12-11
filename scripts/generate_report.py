@@ -32,6 +32,7 @@ STOCK_FS = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81"
 STOCK_FIELDS = "f12,f13,f14,f2,f3,f6,f20,f21,f100,f127"
 KLINE_FIELDS = "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"
 SINA_PAGE_SIZE = 100
+MIN_A_SHARE_UNIVERSE = 4000
 INDEXES = [
     ("上证综指", "1.000001"),
     ("深证成指", "0.399001"),
@@ -186,8 +187,12 @@ def fetch_sina_universe():
 def fetch_stock_universe():
     try:
         stocks = fetch_eastmoney_universe()
-        if stocks:
+        if len(stocks) >= MIN_A_SHARE_UNIVERSE:
             return stocks, "东方财富"
+        print(
+            f"东方财富仅返回 {len(stocks)} 只，低于全 A 股数量阈值；切换新浪备用源",
+            flush=True,
+        )
     except Exception as primary_error:
         print(f"东方财富股票列表不可用，切换新浪备用源：{primary_error}", flush=True)
     stocks = fetch_sina_universe()

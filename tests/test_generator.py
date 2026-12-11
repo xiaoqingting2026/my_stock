@@ -67,6 +67,15 @@ class SignalTests(unittest.TestCase):
         self.assertEqual(stocks[0]["provider"], "sina")
         self.assertEqual(stocks[0]["float_cap"], 5_000_000_000_000)
 
+    def test_partial_eastmoney_universe_falls_back_to_full_sina_list(self):
+        primary = [{"code": f"{index:06d}"} for index in range(report.MIN_A_SHARE_UNIVERSE - 1)]
+        backup = [{"code": "600000", "name": "浦发银行"}]
+        with patch.object(report, "fetch_eastmoney_universe", return_value=primary), \
+                patch.object(report, "fetch_sina_universe", return_value=backup):
+            stocks, source = report.fetch_stock_universe()
+        self.assertEqual(source, "新浪财经备用源")
+        self.assertEqual(stocks, backup)
+
     def test_sina_daily_bars_parse_and_calculate_change(self):
         rows = [
             {"day": "2026-12-10", "open": "10", "high": "11", "low": "9.5", "close": "10"},
