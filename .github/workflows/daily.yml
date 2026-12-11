@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: 安装备用行情库
+        run: pip install akshare pandas
       - name: 生成当天报告
         run: python scripts/generate_report.py
       - name: 运行规则测试

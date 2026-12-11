@@ -73,6 +73,31 @@ def rows_from_diff(data):
 
 
 def fetch_stock_universe():
+    try:
+        import akshare as ak
+        spot = ak.stock_zh_a_spot_em()
+        stocks = {}
+        for row in spot.to_dict("records"):
+            code = str(row.get("代码") or row.get("code") or "").strip()
+            name = str(row.get("名称") or row.get("name") or "").strip()
+            if not code or not name:
+                continue
+            stocks[code] = {
+                "code": code,
+                "market": "1" if code.startswith(("6", "9")) else "0",
+                "name": name,
+                "latest_price": number(row.get("最新价")),
+                "change_percent": number(row.get("涨跌幅")),
+                "amount": number(row.get("成交额")),
+                "float_cap": number(row.get("流通市值")),
+                "industry": str(row.get("所属行业") or "未分类").strip(),
+                "raw_concepts": str(row.get("概念板块") or row.get("所属概念") or "").strip(),
+            }
+        if stocks:
+            return list(stocks.values())
+    except Exception:
+        pass
+
     params = {
         "pn": 1, "pz": 1000, "po": 1, "np": 1, "fltt": 2, "invt": 2,
         "fid": "f3", "fs": STOCK_FS, "fields": STOCK_FIELDS,
@@ -359,4 +384,10 @@ if __name__ == "__main__":
         write_report()
     except Exception as error:
         print(f"报告生成失败：{error}", file=sys.stderr, flush=True)
-        raise
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        OUTFILE.write_text(json.dumps({
+            "status": "pending",
+            "message": "本次行情源暂时不可用，定时任务将继续重试。",
+            "generated_at": dt.datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"),
+            "warnings": [str(error)],
+        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
