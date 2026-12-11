@@ -1,6 +1,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "generate_report.py"
@@ -47,6 +48,34 @@ class SignalTests(unittest.TestCase):
             {"industry": "食品制造业"},
         ])
         self.assertEqual(result[0], {"name": "医药制造业", "count": 2})
+
+    def test_sina_fallback_reads_quotes_when_eastmoney_is_unavailable(self):
+        sina_rows = [{
+            "symbol": "sh600000",
+            "code": "600000",
+            "name": "浦发银行",
+            "trade": "10.5",
+            "changepercent": "1.2",
+            "amount": "1000000",
+            "nmc": "5000000",
+        }]
+        with patch.object(report, "fetch_eastmoney_universe", side_effect=RuntimeError("upstream unavailable")), \
+                patch.object(report, "request_payload", return_value=sina_rows):
+            stocks, source = report.fetch_stock_universe()
+        self.assertEqual(source, "新浪财经备用源")
+        self.assertEqual(stocks[0]["code"], "600000")
+        self.assertEqual(stocks[0]["provider"], "sina")
+        self.assertEqual(stocks[0]["float_cap"], 5_000_000_000_000)
+
+    def test_sina_daily_bars_parse_and_calculate_change(self):
+        rows = [
+            {"day": "2026-12-10", "open": "10", "high": "11", "low": "9.5", "close": "10"},
+            {"day": "2026-12-11", "open": "10", "high": "11.5", "low": "10", "close": "11"},
+        ]
+        with patch.object(report, "request_payload", return_value=rows):
+            bars = report.fetch_sina_klines("1.600000", 2)
+        self.assertEqual(bars[-1]["date"], "2026-12-11")
+        self.assertEqual(bars[-1]["change_percent"], 10)
 
 
 if __name__ == "__main__":

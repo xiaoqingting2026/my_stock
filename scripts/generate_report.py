@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the daily mobile report from Eastmoney's public quote endpoints."""
+"""Build the daily mobile report from Eastmoney and Sina public quote endpoints."""
 
 import concurrent.futures
 import datetime as dt
@@ -22,6 +22,8 @@ DATA_DIR = ROOT / "data"
 OUTFILE = DATA_DIR / "latest.json"
 QUOTE_API = "https://push2.eastmoney.com/api/qt"
 HISTORY_API = "https://push2his.eastmoney.com/api/qt"
+SINA_API = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php"
+SINA_KLINE_API = "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php"
 WORKERS = int(os.environ.get("SCAN_WORKERS", "8"))
 STOCK_FS = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81"
 STOCK_FIELDS = "f12,f13,f14,f2,f3,f6,f20,f21,f100,f127"
@@ -63,6 +65,28 @@ def request_json(url, attempts=4):
     raise RuntimeError(f"行情请求失败：{last_error}") from last_error
 
 
+def request_payload(url, attempts=3):
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
+            "Referer": "https://finance.sina.com.cn/",
+            "Accept": "application/json,text/plain,*/*",
+        },
+    )
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(request, timeout=25) as response:
+                body = response.read().decode("utf-8").strip()
+            return json.loads(body)
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
+            last_error = error
+            if attempt + 1 < attempts:
+                time.sleep(min(2 ** attempt + random.random(), 8))
+    raise RuntimeError(f"备用行情请求失败：{last_error}") from last_error
+
+
 def endpoint(base, path, params):
     return f"{base}/{path}?{urllib.parse.urlencode(params)}"
 
@@ -72,32 +96,7 @@ def rows_from_diff(data):
     return list(diff.values()) if isinstance(diff, dict) else diff
 
 
-def fetch_stock_universe():
-    try:
-        import akshare as ak
-        spot = ak.stock_zh_a_spot_em()
-        stocks = {}
-        for row in spot.to_dict("records"):
-            code = str(row.get("代码") or row.get("code") or "").strip()
-            name = str(row.get("名称") or row.get("name") or "").strip()
-            if not code or not name:
-                continue
-            stocks[code] = {
-                "code": code,
-                "market": "1" if code.startswith(("6", "9")) else "0",
-                "name": name,
-                "latest_price": number(row.get("最新价")),
-                "change_percent": number(row.get("涨跌幅")),
-                "amount": number(row.get("成交额")),
-                "float_cap": number(row.get("流通市值")),
-                "industry": str(row.get("所属行业") or "未分类").strip(),
-                "raw_concepts": str(row.get("概念板块") or row.get("所属概念") or "").strip(),
-            }
-        if stocks:
-            return list(stocks.values())
-    except Exception:
-        pass
-
+def fetch_eastmoney_universe():
     params = {
         "pn": 1, "pz": 1000, "po": 1, "np": 1, "fltt": 2, "invt": 2,
         "fid": "f3", "fs": STOCK_FS, "fields": STOCK_FIELDS,
@@ -136,12 +135,95 @@ def fetch_stock_universe():
     return list(stocks.values())
 
 
+def fetch_sina_universe():
+    stocks = {}
+    page = 1
+    page_size = 1000
+    while True:
+        params = {
+            "page": page,
+            "num": page_size,
+            "sort": "changepercent",
+            "asc": 0,
+            "node": "hs_a",
+            "symbol": "",
+            "_s_r_a": "init",
+        }
+        rows = request_payload(endpoint(SINA_API, "Market_Center.getHQNodeData", params))
+        if not isinstance(rows, list) or not rows:
+            break
+        for row in rows:
+            raw_symbol = str(row.get("symbol") or "").strip().lower()
+            code = str(row.get("code") or raw_symbol[-6:]).strip()
+            name = str(row.get("name") or "").strip()
+            if not code or not name:
+                continue
+            stocks[code] = {
+                "code": code,
+                "market": "1" if raw_symbol.startswith("sh") or code.startswith(("6", "9")) else "0",
+                "name": name,
+                "latest_price": number(row.get("trade")),
+                "change_percent": number(row.get("changepercent")),
+                "amount": number(row.get("amount")),
+                "float_cap": number(row.get("nmc")) * 1_000_000 if number(row.get("nmc")) is not None else None,
+                "industry": str(row.get("industry") or "未分类").strip(),
+                "raw_concepts": "",
+                "provider": "sina",
+            }
+        if len(rows) < page_size:
+            break
+        page += 1
+        time.sleep(0.25)
+    if not stocks:
+        raise RuntimeError("新浪备用源没有返回 A 股列表")
+    return list(stocks.values())
+
+
+def fetch_stock_universe():
+    try:
+        stocks = fetch_eastmoney_universe()
+        if stocks:
+            return stocks, "东方财富"
+    except Exception as primary_error:
+        print(f"东方财富股票列表不可用，切换新浪备用源：{primary_error}", flush=True)
+    stocks = fetch_sina_universe()
+    return stocks, "新浪财经备用源"
+
+
 def number(value):
     try:
         result = float(value)
         return result if math.isfinite(result) else None
     except (TypeError, ValueError):
         return None
+
+
+def fetch_sina_klines(secid, limit=260):
+    market, code = secid.split(".", 1)
+    symbol = ("sh" if market == "1" else "sz") + code
+    params = {"symbol": symbol, "scale": 240, "ma": "no", "datalen": limit}
+    payload = request_payload(endpoint(SINA_KLINE_API, "CN_MarketData.getKLineData", params))
+    bars = []
+    for row in payload if isinstance(payload, list) else []:
+        bar = {
+            "date": str(row.get("day") or ""),
+            "open": number(row.get("open")),
+            "close": number(row.get("close")),
+            "high": number(row.get("high")),
+            "low": number(row.get("low")),
+            "amount": number(row.get("volume")),
+        }
+        if all(bar[key] is not None for key in ("close", "high", "low")):
+            bars.append(bar)
+    for index, bar in enumerate(bars):
+        if index:
+            previous = bars[index - 1]["close"]
+            bar["change_percent"] = (bar["close"] - previous) / previous * 100 if previous else None
+        else:
+            bar["change_percent"] = None
+    if not bars:
+        raise RuntimeError(f"新浪备用源没有返回 {symbol} 日线")
+    return bars
 
 
 def fetch_klines(secid, limit=260):
@@ -154,26 +236,30 @@ def fetch_klines(secid, limit=260):
         "lmt": limit,
         "end": "20500101",
     }
-    data = request_json(endpoint(HISTORY_API, "stock/kline/get", params))
-    bars = []
-    for raw in data.get("klines") or []:
-        fields = raw.split(",")
-        if len(fields) < 9:
-            continue
-        bar = {
-            "date": fields[0],
-            "open": number(fields[1]),
-            "close": number(fields[2]),
-            "high": number(fields[3]),
-            "low": number(fields[4]),
-            "amount": number(fields[6]),
-            "change_percent": number(fields[8]),
-        }
-        if all(bar[key] is not None for key in ("close", "high", "low")):
-            bars.append(bar)
-    if not bars:
+    try:
+        data = request_json(endpoint(HISTORY_API, "stock/kline/get", params))
+        bars = []
+        for raw in data.get("klines") or []:
+            fields = raw.split(",")
+            if len(fields) < 9:
+                continue
+            bar = {
+                "date": fields[0],
+                "open": number(fields[1]),
+                "close": number(fields[2]),
+                "high": number(fields[3]),
+                "low": number(fields[4]),
+                "amount": number(fields[6]),
+                "change_percent": number(fields[8]),
+            }
+            if all(bar[key] is not None for key in ("close", "high", "low")):
+                bars.append(bar)
+        if bars:
+            return bars
         raise RuntimeError(f"{secid} 没有日线数据")
-    return bars
+    except Exception as primary_error:
+        print(f"{secid} 东方财富日线不可用，切换新浪：{primary_error}", flush=True)
+        return fetch_sina_klines(secid, limit)
 
 
 def find_signal(bars):
@@ -319,8 +405,8 @@ def top_concepts(candidates):
 
 def write_report():
     print("获取 A 股列表…", flush=True)
-    universe = fetch_stock_universe()
-    print(f"扫描 {len(universe)} 只 A 股日线…", flush=True)
+    universe, stock_source = fetch_stock_universe()
+    print(f"使用{stock_source}扫描 {len(universe)} 只 A 股日线…", flush=True)
     candidates, failures = [], 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
         futures = {pool.submit(candidate_from_stock, stock): stock for stock in universe}
@@ -369,7 +455,7 @@ def write_report():
         "concept_top": concept_top,
         "stocks": candidates,
         "warnings": warnings,
-        "source": "东方财富公开行情接口",
+        "source": f"{stock_source} + 东方财富/新浪财经日线双源",
         "signal_model": "简化日线底分型筛选",
     }
     DATA_DIR.mkdir(parents=True, exist_ok=True)
