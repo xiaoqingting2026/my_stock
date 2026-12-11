@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f5f7">
+  <title>缠论每日选股报告</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #20232a;
+      --muted: #727b88;
+      --line: #e4e6ea;
+      --paper: #fff;
+      --canvas: #f4f5f7;
+      --red: #d83a36;
+      --orange: #e78313;
+      --blue: #2874dd;
+      --green: #178763;
+      --radius: 17px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .page { width: min(1120px, 100%); margin: 0 auto; padding: 30px 24px 48px; }
+    .topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+    h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); line-height: 1.25; letter-spacing: -.035em; }
+    .subtitle { color: var(--muted); margin: 9px 0 0; font-size: 14px; }
+    .refresh {
+      flex: 0 0 auto; border: 1px solid var(--line); background: #fff; color: #4b5563;
+      border-radius: 10px; padding: 9px 13px; font-size: 13px;
+    }
+    .status { margin: 18px 0 20px; color: var(--muted); font-size: 12px; }
+    .status.error { color: #ad514b; }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    .stat {
+      min-height: 130px; padding: 23px 25px; background: var(--paper);
+      border: 1px solid var(--line); border-radius: var(--radius);
+    }
+    .stat strong { display: block; font-size: clamp(30px, 5vw, 48px); line-height: 1.1; font-weight: 650; letter-spacing: -.04em; }
+    .stat span { display: block; margin-top: 10px; color: var(--muted); font-size: 14px; }
+    .red { color: var(--red); }
+    .orange { color: var(--orange); }
+    .blue { color: var(--blue); }
+    .section { margin-top: 32px; }
+    .section h2 { margin: 0 0 14px; font-size: 21px; letter-spacing: -.02em; }
+    .index-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+    .index-card {
+      padding: 14px 16px; background: var(--paper); border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+    .index-card span { color: var(--muted); font-size: 12px; }
+    .index-card strong { display: block; margin-top: 5px; font-size: 18px; font-variant-numeric: tabular-nums; }
+    .index-card small { color: var(--muted); font-size: 11px; }
+    .ranks { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+    .rank-card {
+      padding: 20px 22px; background: var(--paper); border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+    .rank-card h3 { margin: 0 0 13px; font-size: 17px; }
+    .rank-list { list-style: none; padding: 0; margin: 0; }
+    .rank-list li {
+      display: flex; justify-content: space-between; gap: 16px; padding: 6px 0;
+      color: #353b45; font-size: 14px;
+    }
+    .rank-list .count { color: var(--muted); white-space: nowrap; }
+    .rank-list .empty { color: #9299a3; }
+    .table-scroll {
+      overflow-x: auto; background: var(--paper); border: 1px solid var(--line);
+      border-radius: var(--radius); -webkit-overflow-scrolling: touch;
+    }
+    table { width: 100%; min-width: 1030px; border-collapse: collapse; }
+    th, td { padding: 13px 14px; text-align: left; border-bottom: 1px solid #eceef1; vertical-align: middle; }
+    th { position: sticky; top: 0; background: #fafbfc; color: #68717e; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    td { color: #343a44; font-size: 13px; }
+    tr:last-child td { border-bottom: 0; }
+    .code { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .buy-tag { display: inline-block; border-radius: 6px; padding: 3px 8px; color: #fff; font-size: 12px; white-space: nowrap; }
+    .buy-tag.one { background: var(--red); }
+    .buy-tag.two { background: var(--orange); }
+    .buy-tag.three { background: var(--blue); }
+    .why { min-width: 120px; color: #626c79; }
+    .price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .rules {
+      padding: 19px 22px; background: var(--paper); border: 1px solid var(--line);
+      border-radius: var(--radius); color: #505966; font-size: 13px;
+    }
+    .rules p { margin: 7px 0; }
+    .rules strong { color: #272d36; }
+    .footnote { margin: 22px 4px 0; color: #9098a3; font-size: 11px; line-height: 1.7; }
+    .loading { color: #9aa2ad; }
+    @media (max-width: 700px) {
+      .page { padding: 22px 14px 34px; }
+      .topbar { align-items: flex-start; }
+      .refresh { padding: 8px 10px; }
+      .subtitle { font-size: 13px; }
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .stat { min-height: 112px; padding: 19px 17px; border-radius: 15px; }
+      .stat span { margin-top: 7px; }
+      .section { margin-top: 27px; }
+      .section h2 { font-size: 20px; }
+      .index-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ranks { grid-template-columns: 1fr; gap: 12px; }
+      .rank-card { padding: 17px 18px; }
+      .rank-list li { font-size: 14px; }
+      .table-scroll { margin-left: -14px; margin-right: -14px; border-radius: 12px; }
+      table { min-width: 1000px; }
+      th, td { padding: 12px 11px; }
+      .rules { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div>
+        <h1>缠论每日选股报告</h1>
+        <p class="subtitle" id="report-meta">正在载入最近一个交易日的报告…</p>
+      </div>
+      <button class="refresh" id="refresh" type="button">刷新报告 ↻</button>
+    </header>
+    <p class="status" id="status" aria-live="polite">正在读取报告数据</p>
+
+    <section class="stats" aria-label="买点统计">
+      <article class="stat"><strong id="total" class="loading">--</strong><span>出现买点</span></article>
+      <article class="stat"><strong id="one" class="red loading">--</strong><span>一买</span></article>
+      <article class="stat"><strong id="two" class="orange loading">--</strong><span>二买</span></article>
+      <article class="stat"><strong id="three" class="blue loading">--</strong><span>三买</span></article>
+    </section>
+
+    <section class="section">
+      <h2>几大指数复盘</h2>
+      <div class="index-grid" id="indices"><div class="index-card loading">等待指数数据…</div></div>
+    </section>
+
+    <section class="section">
+      <h2>板块热度排行</h2>
+      <div class="ranks">
+        <article class="rank-card"><h3>行业 Top10</h3><ol class="rank-list" id="industries"></ol></article>
+        <article class="rank-card"><h3>概念 Top10</h3><ol class="rank-list" id="concepts"></ol></article>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>买点明细</h2>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr><th>代码</th><th>名称</th><th>行业</th><th>概念</th><th>最新价</th><th>流通市值</th><th>主信号</th><th>信号价</th><th>说明</th><th>全部买点</th></tr>
+          </thead>
+          <tbody id="stocks"><tr><td class="loading" colspan="10">等待报告数据…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>选股与复盘说明</h2>
+      <div class="rules">
+        <p><strong>指数复盘：</strong>收盘点位、涨跌幅、20 日均线位置及成交额，用于观察大盘趋势与市场广度。</p>
+        <p><strong>一买观察：</strong>下跌结构中的低位底分型候选；需人工核对背驰与走势级别。</p>
+        <p><strong>二买观察：</strong>底分型低点抬高、回试不破的候选；需确认前序反弹和结构关系。</p>
+        <p><strong>三买观察：</strong>离开区间后回抽不破的候选；本报告采用日线简化条件，不能代替完整中枢判断。</p>
+        <p><strong>风险管理：</strong>信号价仅作图表观察参考，不是买入指令。请结合仓位、止损规则、流动性与个人风险承受能力独立判断。</p>
+      </div>
+    </section>
+    <p class="footnote">行情来自东方财富公开接口，可能延迟、缺失或限流。报告按交易日收盘后生成；买点识别为自动化日线启发式筛选，不等同于严格缠论笔、线段及中枢推演，也不构成投资建议。</p>
+  </main>
+  <script>
+    (() => {
+      const $ = (selector) => document.querySelector(selector);
+      const count = (value) => Number(value || 0).toLocaleString("zh-CN");
+      const price = (value) => Number.isFinite(Number(value)) ? Number(value).toFixed(2) : "--";
+      const text = (value, fallback = "—") => typeof value === "string" && value.trim() ? value : fallback;
+
+      function renderList(id, entries, fallback) {
+        const list = $("#" + id);
+        list.replaceChildren();
+        if (!Array.isArray(entries) || !entries.length) {
+          const item = document.createElement("li");
+          item.className = "empty";
+          item.textContent = fallback;
+          list.append(item);
+          return;
+        }
+        entries.slice(0, 10).forEach((entry) => {
+          const item = document.createElement("li");
+          const name = document.createElement("span");
+          name.textContent = entry.name;
+          const amount = document.createElement("span");
+          amount.className = "count";
+          amount.textContent = `${count(entry.count)} 只`;
+          item.append(name, amount);
+          list.append(item);
+        });
+      }
+
+      function renderStocks(stocks) {
+        const body = $("#stocks");
+        body.replaceChildren();
+        if (!Array.isArray(stocks) || !stocks.length) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = 10;
+          cell.className = "loading";
+          cell.textContent = "该交易日未筛选出满足条件的买点候选。";
+          row.append(cell);
+          body.append(row);
+          return;
+        }
+        stocks.forEach((stock) => {
+          const row = document.createElement("tr");
+          const values = [
+            { value: stock.code, className: "code" },
+            { value: stock.name },
+            { value: stock.industry },
+            { value: (stock.concepts || []).join("、") },
+            { value: price(stock.latest_price), className: "price" },
+            { value: stock.float_cap_yi == null ? "—" : `${Number(stock.float_cap_yi).toFixed(1)} 亿`, className: "price" },
+            { value: stock.signal },
+            { value: price(stock.signal_price), className: "price" },
+            { value: stock.explanation, className: "why" },
+            { value: (stock.buy_points || [stock.signal]).join("、") }
+          ];
+          values.forEach((item, index) => {
+            const cell = document.createElement("td");
+            if (index === 6) {
+              const badge = document.createElement("span");
+              badge.className = `buy-tag ${stock.signal === "一买" ? "one" : stock.signal === "二买" ? "two" : "three"}`;
+              badge.textContent = text(item.value);
+              cell.append(badge);
+            } else {
+              cell.textContent = index === 1 ? text(item.value) : index === 0 ? text(item.value) : (index === 2 ? text(item.value, "未分类") : index === 3 ? text(item.value, "—") : index === 8 ? text(item.value) : text(item.value));
+            }
+            if (item.className) cell.className = item.className;
+            row.append(cell);
+          });
+          body.append(row);
+        });
+      }
+
+      async function loadReport() {
+        $("#status").classList.remove("error");
+        $("#status").textContent = "正在读取最近一个交易日的报告…";
+        try {
+          const response = await fetch(`./data/latest.json?ts=${Date.now()}`, { cache: "no-store" });
+          if (!response.ok) throw new Error(`报告数据读取失败（HTTP ${response.status}）`);
+          const report = await response.json();
+          if (!report || report.status !== "ok") throw new Error(report?.message || "每日报告尚未生成");
+          const meta = `${text(report.trade_date, "交易日待更新")} · 生成时间：${text(report.generated_at, "—")} · 扫描股票：${count(report.scanned_count)} 只`;
+          $("#report-meta").textContent = meta;
+          $("#status").textContent = report.warnings?.length ? `报告已更新 · ${report.warnings.join("；")}` : "报告已更新";
+          $("#total").textContent = count(report.summary?.total);
+          $("#one").textContent = count(report.summary?.one);
+          $("#two").textContent = count(report.summary?.two);
+          $("#three").textContent = count(report.summary?.three);
+
+          const indices = $("#indices");
+          indices.replaceChildren();
+          (report.indices || []).forEach((index) => {
+            const card = document.createElement("article");
+            card.className = "index-card";
+            const name = document.createElement("span"); name.textContent = index.name;
+            const value = document.createElement("strong"); value.textContent = price(index.close);
+            const change = document.createElement("small");
+            const percent = Number(index.change_percent);
+            change.className = percent >= 0 ? "red" : "blue";
+            change.textContent = `${percent >= 0 ? "+" : ""}${Number.isFinite(percent) ? percent.toFixed(2) : "--"}% · ${text(index.trend, "趋势待观察")}`;
+            card.append(name, value, change); indices.append(card);
+          });
+          if (!indices.children.length) indices.innerHTML = '<div class="index-card loading">指数数据暂不可用</div>';
+
+          renderList("industries", report.industry_top, "行业分类数据暂不可用");
+          renderList("concepts", report.concept_top, "概念板块数据暂不可用");
+          renderStocks(report.stocks);
+        } catch (error) {
+          $("#status").classList.add("error");
+          $("#status").textContent = error instanceof Error ? error.message : "每日报告读取失败";
+          $("#report-meta").textContent = "数据文件尚未发布或暂时无法访问";
+        }
+      }
+
+      $("#refresh").addEventListener("click", loadReport);
+      loadReport();
+    })();
+  </script>
+</body>
+</html>
