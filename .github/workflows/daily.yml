@@ -1,24 +1,30 @@
-name: 每日自动选股
+name: 每日缠论复盘与选股
+
 on:
   schedule:
-    - cron: '0 8 * * 1-5'
+    - cron: "40 8 * * 1-5"
   workflow_dispatch:
+
 permissions:
   contents: write
-  pages: write
-  id-token: write
+
 jobs:
-  build:
+  generate-and-publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
-      - run: pip install akshare pandas
-      - run: python daily_select.py
-      - uses: peaceiris/actions-gh-pages@v3
+          python-version: "3.12"
+      - name: 生成当天报告
+        run: python scripts/generate_report.py
+      - name: 运行规则测试
+        run: python -m unittest discover -s tests -v
+      - name: 发布到 GitHub Pages 分支
+        uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./
           publish_branch: gh-pages
+          exclude_assets: ".git,.github,scripts,tests"
