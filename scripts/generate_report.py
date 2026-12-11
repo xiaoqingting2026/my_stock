@@ -15,6 +15,7 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from threading import Lock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,8 @@ HISTORY_API = "https://push2his.eastmoney.com/api/qt"
 SINA_API = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php"
 SINA_KLINE_API = "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php"
 WORKERS = int(os.environ.get("SCAN_WORKERS", "8"))
+EASTMONEY_HISTORY_DISABLED = False
+EASTMONEY_HISTORY_LOCK = Lock()
 STOCK_FS = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81"
 STOCK_FIELDS = "f12,f13,f14,f2,f3,f6,f20,f21,f100,f127"
 KLINE_FIELDS = "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"
@@ -65,7 +68,7 @@ def request_json(url, attempts=4):
     raise RuntimeError(f"行情请求失败：{last_error}") from last_error
 
 
-def request_payload(url, attempts=3):
+def request_payload(url, attempts=2):
     request = urllib.request.Request(
         url,
         headers={
@@ -77,7 +80,7 @@ def request_payload(url, attempts=3):
     last_error = None
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(request, timeout=25) as response:
+            with urllib.request.urlopen(request, timeout=12) as response:
                 body = response.read().decode("utf-8").strip()
             return json.loads(body)
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
@@ -226,7 +229,10 @@ def fetch_sina_klines(secid, limit=260):
     return bars
 
 
-def fetch_klines(secid, limit=260):
+def fetch_klines(secid, limit=260, prefer_sina=False):
+    global EASTMONEY_HISTORY_DISABLED
+    if prefer_sina:
+        return fetch_sina_klines(secid, limit)
     params = {
         "secid": secid,
         "fields1": "f1,f2,f3,f4,f5,f6",
@@ -236,6 +242,8 @@ def fetch_klines(secid, limit=260):
         "lmt": limit,
         "end": "20500101",
     }
+    if EASTMONEY_HISTORY_DISABLED:
+        return fetch_sina_klines(secid, limit)
     try:
         data = request_json(endpoint(HISTORY_API, "stock/kline/get", params))
         bars = []
@@ -258,6 +266,8 @@ def fetch_klines(secid, limit=260):
             return bars
         raise RuntimeError(f"{secid} 没有日线数据")
     except Exception as primary_error:
+        with EASTMONEY_HISTORY_LOCK:
+            EASTMONEY_HISTORY_DISABLED = True
         print(f"{secid} 东方财富日线不可用，切换新浪：{primary_error}", flush=True)
         return fetch_sina_klines(secid, limit)
 
@@ -304,7 +314,7 @@ def find_signal(bars):
 
 def candidate_from_stock(stock):
     secid = f"{stock['market']}.{stock['code']}"
-    bars = fetch_klines(secid)
+    bars = fetch_klines(secid, prefer_sina=stock.get("provider") == "sina")
     signal = find_signal(bars)
     if not signal:
         return None
@@ -375,9 +385,11 @@ def top_industries(candidates):
     return [{"name": name, "count": amount} for name, amount in sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:10]]
 
 
-def top_concepts(candidates):
+def top_concepts(candidates, allow_eastmoney=True):
     if not candidates:
         return [], 0, 0, {}
+    if not allow_eastmoney:
+        return [], 1, 0, {}
     try:
         boards = fetch_concept_boards()
     except Exception:
@@ -408,7 +420,8 @@ def write_report():
     universe, stock_source = fetch_stock_universe()
     print(f"使用{stock_source}扫描 {len(universe)} 只 A 股日线…", flush=True)
     candidates, failures = [], 0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    scan_workers = min(WORKERS, 4) if stock_source == "新浪财经备用源" else WORKERS
+    with concurrent.futures.ThreadPoolExecutor(max_workers=scan_workers) as pool:
         futures = {pool.submit(candidate_from_stock, stock): stock for stock in universe}
         for index, future in enumerate(concurrent.futures.as_completed(futures), start=1):
             try:
@@ -428,7 +441,9 @@ def write_report():
     candidates = [stock for stock in candidates if stock["trade_date"] == trade_date]
     candidates.sort(key=lambda stock: ({"一买": 0, "二买": 1, "三买": 2}.get(stock["signal"], 9), stock["code"]))
     print("统计行业与概念热度…", flush=True)
-    concept_top, concept_failures, concept_total, candidate_concepts = top_concepts(candidates)
+    concept_top, concept_failures, concept_total, candidate_concepts = top_concepts(
+        candidates, allow_eastmoney=stock_source == "东方财富"
+    )
     for stock in candidates:
         if candidate_concepts.get(stock["code"]):
             stock["concepts"] = sorted(set(candidate_concepts[stock["code"]]))
