@@ -31,6 +31,7 @@ EASTMONEY_HISTORY_LOCK = Lock()
 STOCK_FS = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81"
 STOCK_FIELDS = "f12,f13,f14,f2,f3,f6,f20,f21,f100,f127"
 KLINE_FIELDS = "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"
+SINA_PAGE_SIZE = 100
 INDEXES = [
     ("上证综指", "1.000001"),
     ("深证成指", "0.399001"),
@@ -141,7 +142,7 @@ def fetch_eastmoney_universe():
 def fetch_sina_universe():
     stocks = {}
     page = 1
-    page_size = 1000
+    page_size = SINA_PAGE_SIZE
     while True:
         params = {
             "page": page,

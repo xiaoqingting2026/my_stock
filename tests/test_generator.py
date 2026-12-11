@@ -77,6 +77,18 @@ class SignalTests(unittest.TestCase):
         self.assertEqual(bars[-1]["date"], "2026-12-11")
         self.assertEqual(bars[-1]["change_percent"], 10)
 
+    def test_sina_universe_paginates_beyond_the_provider_page_limit(self):
+        first_page = [
+            {"symbol": f"sz000{i:03d}", "code": f"000{i:03d}", "name": f"股票{i}", "trade": "10"}
+            for i in range(report.SINA_PAGE_SIZE)
+        ]
+        second_page = [{"symbol": "sh600000", "code": "600000", "name": "浦发银行", "trade": "10"}]
+        with patch.object(report, "request_payload", side_effect=[first_page, second_page]), \
+                patch.object(report.time, "sleep"):
+            stocks = report.fetch_sina_universe()
+        self.assertEqual(len(stocks), report.SINA_PAGE_SIZE + 1)
+        self.assertEqual(stocks[-1]["code"], "600000")
+
 
 if __name__ == "__main__":
     unittest.main()
