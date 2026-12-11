@@ -1,0 +1,24 @@
+name: 每日自动选股
+on:
+schedule:
+    - cron: '0 8 * * 1-5'
+  workflow_dispatch:
+permissions:
+contents: write
+pages: write
+  id-token: write
+jobs:
+build:
+    runs-on: ubuntu-latest
+steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+with:
+          python-version: '3.10'
+      - run: pip install akshare pandas
+      - run: python daily_select.py
+      - uses: peaceiris/actions-gh-pages@v3
+with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./
+          publish_branch: gh-pages
